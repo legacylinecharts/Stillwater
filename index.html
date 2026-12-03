@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Legacy Line Charts v64.1</title>
+    <title>Legacy Line Charts v64.2</title>
     <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone@7.23.10/babel.min.js"></script>
@@ -623,6 +623,29 @@
           if (!trimmed || trimmed === 'TBD') return raw;
           const found = lookupTeam(trimmed);
           return found && found.name ? found.name : raw;
+        };
+
+        // v64.2: shared name-cleaner for roster, stats, and career imports. Previously each site ran
+        // its own walk-from-start pass that kept tokens only while they ended in a lowercase letter
+        // and stopped at the first that didn't — which stripped captain markers ("John Smith C" →
+        // "John Smith"), but also stripped any all-caps first name like TJ/AJ/JP by breaking on
+        // token 0 and falling back to just that token. Result: TJ Wojtysiak got saved as firstName=''
+        // lastName='TJ', career key TJ_, never matched the stats-side key WOJTYSIAK_TJ.
+        //
+        // New rule: token 0 (the first name) is always preserved. Then walk BACKWARD from the end
+        // dropping tokens that don't end in a lowercase letter — same lowercase test as before, same
+        // tags stripped (C, A, (C), (A), (Capt.), Capt., Jr., Sr., III, IV, etc.), but the first word
+        // is sacrosanct so all-caps first names survive intact. Trailing * asterisks are stripped
+        // from each token before the test, matching prior behavior.
+        const cleanPlayerName = (rawName) => {
+          if (!rawName) return '';
+          const raw = rawName.trim().split(/\s+/);
+          const tokens = raw.map(t => t.replace(/\*+$/, '')).filter(Boolean);
+          if (tokens.length === 0) return rawName.trim();
+          if (tokens.length === 1) return tokens[0];
+          let end = tokens.length;
+          while (end > 1 && !/[a-z]$/.test(tokens[end - 1])) end--;
+          return tokens.slice(0, Math.max(1, end)).join(' ');
         };
 
         // v62.6 / v63.1: fuzzy player match for parsePlayerStats. Rules (any of these is a match, ranked by priority):
@@ -2869,7 +2892,7 @@
                     console.log('✓ Found player (tab-separated):', { number, name, position, grade });
                     
                     // Strip (Capt.) or (Capt) or * from names
-                    const cleanName = (() => { const p = name.trim().split(/\s+/); const r = []; for (const t of p) { const tc = t.replace(/\*+$/, ''); if (/[a-z]$/.test(tc)) r.push(tc); else break; } return r.length > 0 ? r.join(' ') : p[0]; })();
+                    const cleanName = cleanPlayerName(name);  // v64.2: see cleanPlayerName comment — preserves all-caps first names (TJ, AJ, JP)
                     const nameParts = cleanName.split(' ');
                     const lastName = nameParts[nameParts.length - 1];
                     const firstName = nameParts.slice(0, -1).join(' ');
@@ -3045,7 +3068,7 @@
                     console.log('✓ Found player (concatenated):', { number, name, position, grade, height, weight, shoots, dobYear });
                     
                     // Strip (Capt.) or (Capt) or * from names
-                    const cleanName = (() => { const p = name.trim().split(/\s+/); const r = []; for (const t of p) { const tc = t.replace(/\*+$/, ''); if (/[a-z]$/.test(tc)) r.push(tc); else break; } return r.length > 0 ? r.join(' ') : p[0]; })();
+                    const cleanName = cleanPlayerName(name);  // v64.2: see cleanPlayerName comment — preserves all-caps first names (TJ, AJ, JP)
                     const nameParts = cleanName.split(' ');
                     const lastName = nameParts[nameParts.length - 1];
                     const firstName = nameParts.slice(0, -1).join(' ');
@@ -3096,12 +3119,36 @@
               const updatedRoster = [...existingRoster];
               let inSkaterSection = false;
               let inGoalieSection = false;
+              // v64.2: fieldOffset locked in from the section's header row, not guessed per-row from
+              // fields[2]. One player's blank Pos/Grade cells (CDH's Jonny — editing a name on
+              // Legacy Hockey clears those cells for that one row) can no longer flip detection
+              // and shift all stat columns two slots left. Reset when a new SKATER/GOALIE section
+              // begins. The header row for either section always starts with "#\tName\t"; if its
+              // next two cells are Pos and Grade, we're in 25-26+ format (offset 2) for this
+              // section's data rows.
+              let sectionFieldOffset = 0;
 
               for (let i = 0; i < lines.length; i++) {
                 const line = lines[i];
 
-                if (line.toUpperCase() === 'SKATER') { inSkaterSection=true; inGoalieSection=false; continue; }
-                if (line.toUpperCase() === 'GOALIE') { inSkaterSection=false; inGoalieSection=true; continue; }
+                if (line.toUpperCase() === 'SKATER') { inSkaterSection=true; inGoalieSection=false; sectionFieldOffset=0; continue; }
+                if (line.toUpperCase() === 'GOALIE') { inSkaterSection=false; inGoalieSection=true; sectionFieldOffset=0; continue; }
+                // v64.2: header row detection (both sections, both formats).
+                if (line.startsWith('#\tName\t')) {
+                  const headerFields = line.split('\t').map(f => f.trim());
+                  sectionFieldOffset = (headerFields[2] === 'Pos' && headerFields[3] === 'Grade') ? 2 : 0;
+                  continue;
+                }
+                // v64.2 (patch): split-piece header detector. Legacy Hockey sometimes emits each
+                // header column on its own line (which is why the single-token skip filter below
+                // exists — the row-start tab check above won't fire on that layout). A standalone
+                // "Pos" / "Grade" / "PosGrade" / "Pos Grade" line only appears in 25-26+ format
+                // (the older format has neither column), so treat any of them as proof the
+                // section uses the Pos/Grade layout.
+                if ((inSkaterSection || inGoalieSection) &&
+                    (line === 'Pos' || line === 'Grade' || line === 'PosGrade' || line === 'Pos Grade')) {
+                  sectionFieldOffset = 2;
+                }
                 if (line === '#' || line === 'Name' || line === 'GP' ||
                     line.includes('AVG PTS') || line === 'Pos' || line === 'Grade' ||
                     line === 'PosGrade') continue;
@@ -3119,24 +3166,26 @@
 
                 let name = fields[1];
 
-                // Detect 25-26+ format: fields[2] is position (F D G D|F F|D etc)
-                const hasNewFormat = fields[2] && /^(F|D|G|D\|F|F\|D|F\|G|G\|F)$/i.test(fields[2]);
-                let fieldOffset = 0;
-                let statsPos = null;
-                let statsGrade = null;
-
-                if (hasNewFormat) {
-                  // fields[2]=Pos, fields[3]=Grade, stats start at fields[4]
-                  statsPos   = fields[2].toUpperCase();
-                  statsGrade = fields[3];
+                // v64.2: fieldOffset is section-scoped (locked in by the header row above). Pos
+                // and Grade read from their fixed indices when the section has those columns —
+                // a blank cell on this player's row no longer breaks anything, since detection
+                // isn't per-row anymore.
+                let fieldOffset = sectionFieldOffset;
+                // v64.2 (patch): per-row safety net. If neither header detector fired for this
+                // section (unusual paste format), fall back to v64.1's per-row position-code
+                // test. This only runs when both header paths miss, and keeps worst-case behavior
+                // on an unanticipated layout no worse than v64.1 — degraded, not catastrophic.
+                if (fieldOffset === 0 && fields[2] && /^(F|D|G|D\|F|F\|D|F\|G|G\|F)$/i.test(fields[2])) {
                   fieldOffset = 2;
                 }
+                const statsPos   = fieldOffset === 2 ? (fields[2] || '').toUpperCase() : null;
+                const statsGrade = fieldOffset === 2 ? (fields[3] || '') : null;
 
                 // First position wins for dual-position players: D|F -> D, F|D -> F
                 const normalizedStatsPos = statsPos ? statsPos.split('|')[0] : null;
 
                 // Clean name
-                const cleanName = (() => { const p = name.trim().split(/\s+/); const r = []; for (const t of p) { const tc = t.replace(/\*+$/, ''); if (/[a-z]$/.test(tc)) r.push(tc); else break; } return r.length > 0 ? r.join(' ') : p[0]; })();
+                const cleanName = cleanPlayerName(name);  // v64.2: see cleanPlayerName comment — preserves all-caps first names (TJ, AJ, JP)
 
                 if (inSkaterSection) {
                   // v63.1 (ported from v62.6): fuzzy match on name (no number). Handles jersey
@@ -3845,21 +3894,40 @@
                 
                 let inSkaterSection = false;
                 let inGoalieSection = false;
-                
+                // v64.2: same section-scoped fieldOffset as parsePlayerStats — locked in from the
+                // header row, not guessed per-row from fields[2]. See parsePlayerStats comment.
+                let sectionFieldOffset = 0;
+
                 for (let i = 0; i < lines.length; i++) {
                   const line = lines[i];
-                  
+
                   if (line.toUpperCase() === 'SKATER') {
                     inSkaterSection = true;
                     inGoalieSection = false;
+                    sectionFieldOffset = 0;
                     continue;
                   }
                   if (line.toUpperCase() === 'GOALIE') {
                     inSkaterSection = false;
                     inGoalieSection = true;
+                    sectionFieldOffset = 0;
                     continue;
                   }
-                  
+
+                  // v64.2: header row detection (both sections, both formats).
+                  if (line.startsWith('#\tName\t')) {
+                    const headerFields = line.split('\t').map(f => f.trim());
+                    sectionFieldOffset = (headerFields[2] === 'Pos' && headerFields[3] === 'Grade') ? 2 : 0;
+                    continue;
+                  }
+                  // v64.2 (patch): split-piece header detector. See parsePlayerStats for the
+                  // reasoning. A standalone "Pos" / "Grade" / "PosGrade" / "Pos Grade" line only
+                  // appears in 25-26+ format, so any of them signals the Pos/Grade layout.
+                  if ((inSkaterSection || inGoalieSection) &&
+                      (line === 'Pos' || line === 'Grade' || line === 'PosGrade' || line === 'Pos Grade')) {
+                    sectionFieldOffset = 2;
+                  }
+
                   if (line === '#' || line === 'Name' || line === 'GP' || line.includes('AVG PTS')) continue;
                   
                   // v61: preserve empty cells so column positions stay stable (blank Grade in 25-26+ format
@@ -3874,24 +3942,25 @@
                   
                   if (!/^\d+$/.test(number)) continue;
 
-                  // Extract name: keep tokens that end with a lowercase letter (real name parts)
-                  // Stop at first token ending with non-lowercase (C, A, *, (C), (A), (Capt.) etc.)
-                  const rawParts = rawName.trim().split(/\s+/);
-                  const realParts = [];
-                  for (const part of rawParts) {
-                    const tc = part.replace(/\*+$/, '');
-                    if (/[a-z]$/.test(tc)) { realParts.push(tc); }
-                    else { break; }
-                  }
-                  const nameParts = realParts.length > 0 ? realParts : rawParts;
+                  // v64.2: shared name-cleaner (see cleanPlayerName comment). Walk-backward-from-end
+                  // preserves all-caps first names like TJ/AJ/JP that the old walk-from-start pass
+                  // stripped by breaking on token 0.
+                  const cleanName = cleanPlayerName(rawName);
+                  const nameParts = cleanName.split(' ').filter(Boolean);
+                  if (nameParts.length === 0) continue;
                   // v63.5: LASTNAME_FIRST4 key (first 3 collided on siblings, e.g. Jacob/Jackson Perlich)
                   const lastName = nameParts[nameParts.length - 1]?.toUpperCase() || '';
                   const key = careerKey(nameParts[0], lastName);
                   
                   if (inSkaterSection && fields.length >= 6) {
-                    // Detect 25-26+ format: fields[2] is Pos (F/D/G), fields[3] is Grade
-                    const hasNewFmt = fields[2] && /^(F|D|G|D\|F|F\|D|F\|G|G\|F)$/i.test(fields[2]);
-                    const fo = hasNewFmt ? 2 : 0;
+                    // v64.2: fieldOffset comes from the header row (see sectionFieldOffset above),
+                    // not from this row's fields[2]. Blank Pos/Grade cells can't shift columns.
+                    // (Patch) If no header was detected in this section, fall back to v64.1's
+                    // per-row position-code check so an unexpected paste layout degrades gracefully.
+                    let fo = sectionFieldOffset;
+                    if (fo === 0 && fields[2] && /^(F|D|G|D\|F|F\|D|F\|G|G\|F)$/i.test(fields[2])) {
+                      fo = 2;
+                    }
                     const seasonGP = parseInt(fields[2 + fo]) || 0;
                     const seasonG = parseInt(fields[3 + fo]) || 0;
                     const seasonA = parseInt(fields[4 + fo]) || 0;
@@ -3903,7 +3972,7 @@
                     const seasonBS = parseInt(fields[18 + fo]) || 0;
                     
                     if (careerData[key]?.type === 'goalie') {
-                      console.log(`⚠️ Skipping skater stats for ${name} - already saved as goalie`);
+                      console.log(`⚠️ Skipping skater stats for ${cleanName} - already saved as goalie`);
                       continue;
                     }
                     
@@ -3924,11 +3993,14 @@
                     careerData[key].data.fol += seasonFOL;
                     careerData[key].data.bs = (careerData[key].data.bs || 0) + seasonBS;
                     
-                    console.log(`✓ Added skater career for ${name} (${key}):`, careerData[key].data);
+                    console.log(`✓ Added skater career for ${cleanName} (${key}):`, careerData[key].data);
                   } else if (inGoalieSection && fields.length >= 10) {
-                    // Detect 25-26+ format for goalies too
-                    const hasNewFmtG = fields[2] && /^(F|D|G|D\|F|F\|D|F\|G|G\|F)$/i.test(fields[2]);
-                    const fog = hasNewFmtG ? 2 : 0;
+                    // v64.2: fieldOffset comes from the header row (see sectionFieldOffset above).
+                    // (Patch) Per-row safety net, same as the skater branch.
+                    let fog = sectionFieldOffset;
+                    if (fog === 0 && fields[2] && /^(F|D|G|D\|F|F\|D|F\|G|G\|F)$/i.test(fields[2])) {
+                      fog = 2;
+                    }
                     const seasonGP = parseInt(fields[2 + fog]) || 0;
                     const seasonMin = fields[3 + fog] || '0:00';
                     const seasonW = parseInt(fields[4 + fog]) || 0;
@@ -3939,7 +4011,7 @@
                     const seasonSV = parseInt(fields[9 + fog]) || 0;
                     
                     if (careerData[key]?.type === 'skater') {
-                      console.log(`🔄 Converting ${name} from skater to goalie`);
+                      console.log(`🔄 Converting ${cleanName} from skater to goalie`);
                     }
                     
                     if (!careerData[key] || careerData[key].type !== 'goalie') {
@@ -3974,7 +4046,7 @@
                     careerData[key].data.ga += seasonGA;
                     careerData[key].data.sv += seasonSV;
                     
-                    console.log(`✓ Added goalie career for ${name} (${key}):`, careerData[key].data);
+                    console.log(`✓ Added goalie career for ${cleanName} (${key}):`, careerData[key].data);
                   }
                 }
               });
