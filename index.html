@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Legacy Line Charts v64.2</title>
+    <title>Legacy Line Charts v64.3</title>
     <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone@7.23.10/babel.min.js"></script>
@@ -4362,8 +4362,8 @@
                   
                   {!isGoalie ? (
                     <>
-                      {/* Season Row 1: GP, Pts, +/- */}
-                      <div style={{ 
+                      {/* Season Row 1: GP, Pts, PIM — v64.3: PIM moved from row 2 to the right slot */}
+                      <div style={{
                         display: 'flex',
                         justifyContent: 'space-between',
                         fontSize: statFontSize,
@@ -4374,11 +4374,11 @@
                       }}>
                         <span>{getSeasonYears().season1}: GP {stats.gp}</span>
                         <span>Pts.{stats.g}-{stats.a}--{stats.pts}</span>
-                        <span style={{ visibility: showPlusMinus ? 'visible' : 'hidden' }}>+/- {formatPlusMinus(stats.plusMinus)}</span>
+                        <span style={{ visibility: showPIM ? 'visible' : 'hidden' }}>PIM {stats.pim}</span>
                       </div>
-                      
-                      {/* Season Row 2: PIM, BS, Faceoff */}
-                      <div style={{ 
+
+                      {/* Season Row 2: +/-, BS, Faceoff — v64.3: +/- moved from row 1 to the left slot */}
+                      <div style={{
                         display: 'flex',
                         justifyContent: 'space-between',
                         fontSize: statFontSize,
@@ -4387,13 +4387,13 @@
                         whiteSpace: 'nowrap',
                         overflow: 'hidden'
                       }}>
-                        <span style={{ visibility: showPIM ? 'visible' : 'hidden' }}>PIM {stats.pim}</span>
+                        <span style={{ visibility: showPlusMinus ? 'visible' : 'hidden' }}>+/- {formatPlusMinus(stats.plusMinus)}</span>
                         <span style={{ visibility: showBlockedShots ? 'visible' : 'hidden' }}>BS {stats.bs || 0}</span>
                         <span style={{ visibility: (showFaceoffs && hasFaceoffs) ? 'visible' : 'hidden' }}>Faceoffs {faceoffPct}%</span>
                       </div>
                       
-                      {/* Career Row 1: GP, Pts, +/- */}
-                      <div style={{ 
+                      {/* Career Row 1: GP, Pts, PIM — v64.3: PIM moved from row 2 to the right slot */}
+                      <div style={{
                         display: 'flex',
                         justifyContent: 'space-between',
                         fontSize: statFontSize,
@@ -4404,11 +4404,11 @@
                       }}>
                         <span>Career: GP {careerStats.gp}</span>
                         <span>Pts.{careerStats.g}-{careerStats.a}--{careerStats.pts}</span>
-                        <span style={{ visibility: showPlusMinus ? 'visible' : 'hidden' }}>+/- {formatPlusMinus(careerStats.plusMinus)}</span>
+                        <span style={{ visibility: showPIM ? 'visible' : 'hidden' }}>PIM {careerStats.pim || 0}</span>
                       </div>
-                      
-                      {/* Career Row 2: PIM, BS, Faceoff */}
-                      <div style={{ 
+
+                      {/* Career Row 2: +/-, BS, Faceoff — v64.3: +/- moved from row 1 to the left slot */}
+                      <div style={{
                         display: 'flex',
                         justifyContent: 'space-between',
                         fontSize: statFontSize,
@@ -4417,7 +4417,7 @@
                         whiteSpace: 'nowrap',
                         overflow: 'hidden'
                       }}>
-                        <span style={{ visibility: showPIM ? 'visible' : 'hidden' }}>PIM {careerStats.pim || 0}</span>
+                        <span style={{ visibility: showPlusMinus ? 'visible' : 'hidden' }}>+/- {formatPlusMinus(careerStats.plusMinus)}</span>
                         <span style={{ visibility: showBlockedShots ? 'visible' : 'hidden' }}>BS {careerStats.bs || 0}</span>
                         <span style={{ visibility: (showFaceoffs && parseFloat(careerStats.faceoffPct) > 0) ? 'visible' : 'hidden' }}>Faceoffs {Math.round(parseFloat(careerStats.faceoffPct))}%</span>
                       </div>
